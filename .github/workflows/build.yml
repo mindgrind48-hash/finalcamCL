@@ -15,8 +15,9 @@ concurrency:
 
 jobs:
   ipa:
-    # Xcode 27 on macOS 27. Xcode does not run on Linux.
-    runs-on: xcode-27
+    # Intel Mac with Xcode 26. Apple silicon runners (including xcode-27) are often
+    # cancelled with "not acquired by Runner" because GitHub has too few of them.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     defaults:
       run:

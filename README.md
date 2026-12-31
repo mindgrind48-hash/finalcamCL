@@ -14,7 +14,9 @@ Needs iOS 26 or later. Bundle ID: `com.mindgrind.igcam`.
 
 ## Build
 
-GitHub Actions uses the `xcode-27` runner (Xcode 27 on macOS 27). It runs the unit tests, generates the project with XcodeGen, builds without signing and packs the IPA. Xcode does not run on Linux.
+GitHub Actions uses the `macos-26-intel` runner (Xcode 26). It runs the unit tests, generates the project with XcodeGen, builds without signing and packs the IPA.
+
+If a run is cancelled with "not acquired by Runner", GitHub had no free Mac and nothing was built. Run it again.
 
 ## Layout
 
