@@ -1,0 +1,77 @@
+name: Build IPA
+
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    # Xcode 27 on macOS 27. Xcode does not run on Linux.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show the toolchain
+        run: |
+          echo "::notice title=Toolchain::$(xcodebuild -version | tr '\n' ' ')"
+
+      - name: Test the core module
+        run: |
+          swift test --package-path Packages/FinalCamCore 2>&1 | tee test.log
+          echo "::notice title=Tests::$(grep -E 'Executed [0-9]+ tests' test.log | tail -n 1 || true)"
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen 2>&1 | tee generate.log
+          xcodegen generate 2>&1 | tee -a generate.log
+
+      - name: Build without signing
+        run: |
+          xcodebuild -project FinalCam.xcodeproj -scheme FinalCam -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Package the IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/FinalCam.app Payload/
+          zip -qry "FinalCam-0.1.0-$GITHUB_RUN_NUMBER.ipa" Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: FinalCam-*.ipa
+          archive: false
+          if-no-files-found: error
+
+      - name: List compiler warnings
+        run: |
+          list=$(grep -h 'warning: ' build.log | sed "s|$PWD/||g" | sort -u | head -n 40 || true)
+          [ -n "$list" ] || exit 0
+          list=${list//'%'/'%25'}
+          list=${list//$'\n'/'%0A'}
+          echo "::notice title=Warnings::$list"
+
+      - name: Report errors
+        if: failure()
+        run: |
+          list=$(grep -hE 'error: |: error|error [0-9]+' test.log generate.log build.log 2>/dev/null \
+            | sed "s|$PWD/||g" | sort -u | head -n 60 || true)
+          [ -n "$list" ] || list=$(cat test.log generate.log build.log 2>/dev/null | tail -n 40 || true)
+          list=${list//'%'/'%25'}
+          list=${list//$'\n'/'%0A'}
+          echo "::error title=Build errors::$list"

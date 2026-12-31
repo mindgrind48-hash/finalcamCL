@@ -1,0 +1,45 @@
+name: FinalCam
+
+options:
+  deploymentTarget:
+    iOS: "26.0"
+
+packages:
+  FinalCamCore:
+    path: Packages/FinalCamCore
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  FinalCam:
+    type: application
+    platform: iOS
+    sources:
+      - App/Sources
+    dependencies:
+      - package: FinalCamCore
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: FinalCam
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSCameraUsageDescription: FinalCam uses the camera to take your photos.
+        # Without a launch screen entry iOS runs the app letterboxed.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mindgrind.igcam
+        TARGETED_DEVICE_FAMILY: "1"
+
+schemes:
+  FinalCam:
+    build:
+      targets:
+        FinalCam: all
