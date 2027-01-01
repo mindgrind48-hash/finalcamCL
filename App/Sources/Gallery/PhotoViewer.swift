@@ -11,7 +11,7 @@ struct PhotoViewer: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            ZoomableImage(image: image)
+            ZoomableImage(image: image, crop: unitCrop)
                 .overlay {
                     if image == nil { ProgressView() }
                 }
@@ -42,9 +42,25 @@ struct PhotoViewer: View {
         .task(id: record.id) { image = await gallery.fullImage(for: record) }
     }
 
+    /// The chosen shape as fractions of the stored photo.
+    private var unitCrop: CGRect {
+        let full = record.size
+        guard full.width > 0, full.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        let crop = record.crop
+        return CGRect(x: Double(crop.x) / Double(full.width),
+                      y: Double(crop.y) / Double(full.height),
+                      width: Double(crop.width) / Double(full.width),
+                      height: Double(crop.height) / Double(full.height))
+    }
+
     private var details: String {
         let bytes = ByteCountFormatter.string(fromByteCount: Int64(record.byteCount), countStyle: .file)
         let date = record.capturedAt.formatted(date: .abbreviated, time: .standard)
-        return "\(record.size.label) · \(ZoomLabel.text(record.zoom)) · HEIF \(bytes)\n\(date)"
+        var size = record.crop.size.label
+        if let shape = record.aspect, record.crop.size != record.size {
+            size += " (\(shape.label) of \(record.size.label))"
+        }
+        let lens = record.lens == .front ? "front" : ZoomLabel.text(record.zoom)
+        return "\(size) · \(lens) · HEIF \(bytes)\n\(date)"
     }
 }

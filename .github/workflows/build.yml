@@ -51,7 +51,8 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/FinalCam.app Payload/
-          zip -qry "FinalCam-0.1.0-$GITHUB_RUN_NUMBER.ipa" Payload
+          version=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)".*/\1/p' project.yml)
+          zip -qry "FinalCam-$version-$GITHUB_RUN_NUMBER.ipa" Payload
 
       - uses: actions/upload-artifact@v7
         with:

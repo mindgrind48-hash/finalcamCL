@@ -34,8 +34,9 @@ final class GalleryModel: ObservableObject {
         let key = record.id as NSString
         if let cached = thumbnails.object(forKey: key) { return cached }
         let url = vault.photoURL(record)
+        let shape = record.aspect ?? .auto
         let image = await Task.detached(priority: .userInitiated) {
-            ImageFile.thumbnail(at: url, maxPixel: 440)
+            ImageFile.thumbnail(at: url, maxPixel: 440, shape: shape)
         }.value
         if let image { thumbnails.setObject(image, forKey: key) }
         return image

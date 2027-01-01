@@ -47,6 +47,16 @@ enum CameraDiscovery {
         return RearCameras(devices: devices, plan: LensPlan(lenses: lenses))
     }
 
+    /// The selfie camera. iPhone 17 lists its square Center Stage sensor as an ultra wide.
+    static func front() -> AVCaptureDevice? {
+        let types: [AVCaptureDevice.DeviceType] = [
+            .builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTrueDepthCamera
+        ]
+        return AVCaptureDevice.DiscoverySession(
+            deviceTypes: types, mediaType: .video, position: .front
+        ).devices.first
+    }
+
     /// The format with the largest still photo, preferring those meant for high quality photos.
     static func bestPhotoFormat(_ device: AVCaptureDevice) -> AVCaptureDevice.Format? {
         let preferred = device.formats.filter { $0.isHighestPhotoQualitySupported }

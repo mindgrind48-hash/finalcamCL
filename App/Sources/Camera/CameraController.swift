@@ -2,6 +2,7 @@ import AVFoundation
 import FinalCamCore
 
 /// Owns the capture session. Everything that touches it runs on one serial queue.
+/// The `CameraController+` files hold the rest of it, so its members are not private.
 final class CameraController: @unchecked Sendable {
     let session = AVCaptureSession()
 
@@ -10,24 +11,35 @@ final class CameraController: @unchecked Sendable {
     var onLensSwitch: (@Sendable (Bool) -> Void)?
     var onProblem: (@Sendable (String?) -> Void)?
 
-    private let queue = DispatchQueue(label: "com.mindgrind.igcam.session")
-    private let output = AVCapturePhotoOutput()
-    private let log: EventLog
+    let queue = DispatchQueue(label: "com.mindgrind.igcam.session")
+    let output = AVCapturePhotoOutput()
+    let log: EventLog
 
-    private var cameras = RearCameras.none
-    private var input: AVCaptureDeviceInput?
-    private var lens = LensKind.wide
-    private var zoom = 1.0
-    private var isConfigured = false
-    private var wantsRunning = false
-    private weak var previewLayer: AVCaptureVideoPreviewLayer?
-    private var rotation: AVCaptureDevice.RotationCoordinator?
-    private var previewAngleObservation: NSKeyValueObservation?
-    private var captures: [Int64: PhotoCaptureProcessor] = [:]
-    private var observers: [NSObjectProtocol] = []
+    var cameras = RearCameras.none
+    var frontDevice: AVCaptureDevice?
+    var frontPlan = LensPlan(lenses: [])
+    var input: AVCaptureDeviceInput?
+    var lens = LensKind.wide
+    var zoom = 1.0
+    var deviceZoom = 1.0
+    /// The rear zoom to come back to from the front camera.
+    var rearZoom = 1.0
+    var torchLevel: Float?
+    /// Photo sizes the camera in use advertises.
+    var sizes: [PixelSize] = []
+    var isConfigured = false
+    var wantsRunning = false
+    weak var previewLayer: AVCaptureVideoPreviewLayer?
+    var rotation: AVCaptureDevice.RotationCoordinator?
+    var previewAngleObservation: NSKeyValueObservation?
+    var captures: [Int64: PhotoCaptureProcessor] = [:]
+    var observers: [NSObjectProtocol] = []
 
-    private let pinchLock = NSLock()
-    private var pendingPinch: Double?
+    let pinchLock = NSLock()
+    var pendingPinch: Double?
+
+    var device: AVCaptureDevice? { input?.device }
+    var activePlan: LensPlan { lens == .front ? frontPlan : cameras.plan }
 
     init(log: EventLog) {
         self.log = log
@@ -41,18 +53,25 @@ final class CameraController: @unchecked Sendable {
     func attach(_ layer: AVCaptureVideoPreviewLayer) {
         queue.async {
             self.previewLayer = layer
-            if let device = self.input?.device { self.followRotation(of: device) }
+            if let device = self.device { self.followRotation(of: device) }
         }
     }
 
     /// Configures on first use, then runs the session.
-    func start(initialZoom: @escaping @Sendable (LensPlan) -> Double,
+    func start(openFront: Bool,
+               initialZoom: @escaping @Sendable (LensPlan) -> Double,
                completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
         queue.async {
             self.wantsRunning = true
             do {
-                if !self.isConfigured { try self.configure(initialZoom: initialZoom) }
-                if !self.session.isRunning { self.session.startRunning() }
+                if !self.isConfigured {
+                    try self.configure(openFront: openFront, initialZoom: initialZoom)
+                }
+                if !self.session.isRunning {
+                    self.session.startRunning()
+                    // Some of what a camera offers may only be known once it is running.
+                    self.publish()
+                }
                 completion(.success(()))
             } catch {
                 self.log.error("Camera setup failed: \(error.localizedDescription)")
@@ -71,48 +90,22 @@ final class CameraController: @unchecked Sendable {
     func stop() {
         queue.async {
             self.wantsRunning = false
+            // The torch does not come back on by itself after leaving the camera.
+            if self.torchLevel != nil {
+                self.torchLevel = nil
+                self.applyTorch()
+                self.publish()
+            }
             if self.session.isRunning { self.session.stopRunning() }
         }
     }
 
-    // MARK: - Zoom and cameras
+    // MARK: - Switching cameras
 
-    /// A tapped lens button.
-    func setZoom(_ value: Double) {
-        queue.async { self.move(to: self.cameras.plan.target(for: value)) }
-    }
-
-    /// Pinch updates arrive faster than cameras switch, so only the newest one is applied.
-    func pinch(to value: Double) {
-        pinchLock.lock()
-        let isIdle = pendingPinch == nil
-        pendingPinch = value
-        pinchLock.unlock()
-        guard isIdle else { return }
-        queue.async {
-            self.pinchLock.lock()
-            let latest = self.pendingPinch
-            self.pendingPinch = nil
-            self.pinchLock.unlock()
-            guard let latest else { return }
-            self.move(to: self.cameras.plan.pinchTarget(for: latest, current: self.lens))
-        }
-    }
-
-    private func configure(initialZoom: (LensPlan) -> Double) throws {
-        cameras = CameraDiscovery.rear()
-        guard let target = cameras.plan.target(for: initialZoom(cameras.plan)) else {
-            throw CameraError.noCamera
-        }
-        try use(target)
-        isConfigured = true
-        log.info("Camera ready with \(cameras.devices.count) rear cameras")
-    }
-
-    private func move(to target: ZoomTarget?) {
+    func move(to target: ZoomTarget?) {
         guard isConfigured, let target else { return }
         do {
-            if target.lens == lens, let device = input?.device {
+            if target.lens == lens, let device {
                 try apply(target, to: device)
                 publish()
             } else {
@@ -126,26 +119,71 @@ final class CameraController: @unchecked Sendable {
         }
     }
 
+    private func configure(openFront: Bool, initialZoom: (LensPlan) -> Double) throws {
+        cameras = CameraDiscovery.rear()
+        frontDevice = CameraDiscovery.front()
+        if let frontDevice, let format = CameraDiscovery.bestPhotoFormat(frontDevice) {
+            frontPlan = LensPlan.front(maxDeviceZoom: Double(format.videoMaxZoomFactor))
+        }
+        rearZoom = initialZoom(cameras.plan)
+        let rear = cameras.plan.target(for: rearZoom)
+        let front = frontPlan.target(for: 1)
+        guard let target = openFront ? (front ?? rear) : (rear ?? front) else {
+            throw CameraError.noCamera
+        }
+        try use(target)
+        isConfigured = true
+        log.info("Camera ready: \(cameras.devices.count) rear, front \(frontDevice == nil ? "missing" : "found")")
+    }
+
     /// Switches to the target's camera. Input, rotation and zoom change in one transaction,
     /// so the preview never shows a frame at the wrong angle or crop.
     private func use(_ target: ZoomTarget) throws {
-        guard let device = cameras.devices[target.lens] else { throw CameraError.noCamera }
-        let newInput = try AVCaptureDeviceInput(device: device)
+        let found = target.lens == .front ? frontDevice : cameras.devices[target.lens]
+        guard let newDevice = found else { throw CameraError.noCamera }
+        let newInput = try AVCaptureDeviceInput(device: newDevice)
+        if isConfigured, lens != .front { rearZoom = zoom }
+
         session.beginConfiguration()
         do {
+            leaveCurrentCamera()
             try swapInput(to: newInput)
             try addOutputIfNeeded()
-            followRotation(of: device)
-            try apply(target, to: device)
+            followRotation(of: newDevice)
+            try apply(target, to: newDevice)
         } catch {
             session.commitConfiguration()
             throw error
         }
         session.commitConfiguration()
         // The photo format of a new camera can take effect at commit and reset the zoom.
-        try apply(target, to: device)
-        choosePhotoSize(for: device)
+        try apply(target, to: newDevice)
+        configurePhotoSizes(for: newDevice)
+        useUprightShape(on: newDevice)
+        applyPreviewAngle()
+        resetFocus()
+        applyTorch()
         publish()
+    }
+
+    /// Settles the camera that is about to be removed.
+    private func leaveCurrentCamera() {
+        guard let device else { return }
+        // Do not carry a large photo size over to a camera that may not have it.
+        let smallest = device.activeFormat.supportedMaxPhotoDimensions.min {
+            Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
+        }
+        if session.outputs.contains(output), let smallest {
+            output.maxPhotoDimensions = smallest
+        }
+        guard device.hasTorch, device.torchMode != .off else { return }
+        do {
+            try device.lockForConfiguration()
+            device.torchMode = .off
+            device.unlockForConfiguration()
+        } catch {
+            log.error("Torch failed: \(error.localizedDescription)")
+        }
     }
 
     private func swapInput(to newInput: AVCaptureDeviceInput) throws {
@@ -175,32 +213,68 @@ final class CameraController: @unchecked Sendable {
         device.videoZoomFactor = factor
         lens = target.lens
         let base = cameras.plan.lenses.first { $0.kind == target.lens }?.baseZoom ?? 1
+        deviceZoom = Double(factor)
         zoom = base * Double(factor)
     }
 
-    /// Phase 1 shoots at 12 MP; the resolution menu arrives in phase 2.
-    private func choosePhotoSize(for device: AVCaptureDevice) {
+    /// Reads what the new camera offers and allows the largest size that can be used.
+    private func configurePhotoSizes(for device: AVCaptureDevice) {
         let format = device.activeFormat
-        let sizes = format.supportedMaxPhotoDimensions.map {
+        sizes = format.supportedMaxPhotoDimensions.map {
             PixelSize(width: Int($0.width), height: Int($0.height))
         }
-        if let size = PixelSize.closest(to: 12, in: sizes) {
-            output.maxPhotoDimensions = CMVideoDimensions(width: Int32(size.width), height: Int32(size.height))
-        }
+        // Deferred delivery finishes photos inside Apple Photos, so it stays off.
         if output.isAutoDeferredPhotoDeliverySupported {
             output.isAutoDeferredPhotoDeliveryEnabled = false
         }
+        let options = ResolutionPlan.options(sizes: sizes, deviceZoom: 1)
+        if let largest = options.last(where: { $0.availability == .available })?.size {
+            output.maxPhotoDimensions = CMVideoDimensions(width: Int32(largest.width),
+                                                          height: Int32(largest.height))
+        }
         let crops = format.secondaryNativeResolutionZoomFactors.map { Double($0) }
-        cameras.plan = cameras.plan.updating(lens, maxDeviceZoom: Double(format.videoMaxZoomFactor),
-                                             nativeCropFactors: crops)
+        if lens == .front {
+            frontPlan = LensPlan.front(maxDeviceZoom: Double(format.videoMaxZoomFactor))
+        } else {
+            cameras.plan = cameras.plan.updating(lens, maxDeviceZoom: Double(format.videoMaxZoomFactor),
+                                                 nativeCropFactors: crops)
+        }
         let offered = sizes.map(\.label).joined(separator: ", ")
         log.info("\(device.localizedName): offers \(offered); native crop zooms \(crops)")
     }
 
-    private func publish() {
-        let size = output.maxPhotoDimensions
-        onState?(CameraState(lens: lens, zoom: zoom, plan: cameras.plan,
-                             photoSize: PixelSize(width: Int(size.width), height: Int(size.height))))
+    /// The square front sensor can give an upright or a wide frame. FinalCam is upright.
+    private func useUprightShape(on device: AVCaptureDevice) {
+        guard device.position == .front,
+              device.activeFormat.supportedDynamicAspectRatios.contains(.ratio3x4) else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            let events = log
+            device.setDynamicAspectRatio(.ratio3x4) { _, error in
+                if let error { events.error("Front camera shape: \(error.localizedDescription)") }
+            }
+        } catch {
+            log.error("Front camera shape: \(error.localizedDescription)")
+        }
+    }
+
+    func publish() {
+        onState?(CameraState(
+            facing: lens == .front ? .front : .back,
+            lens: lens,
+            zoom: zoom,
+            deviceZoom: deviceZoom,
+            rearPlan: cameras.plan,
+            activePlan: activePlan,
+            sizes: sizes,
+            hasFrontCamera: frontDevice != nil,
+            hasFlash: output.supportedFlashModes.contains(.on),
+            hasTorch: device?.hasTorch ?? false,
+            torchLevel: torchLevel,
+            tapFocuses: device?.isFocusPointOfInterestSupported ?? false,
+            tapExposes: device?.isExposurePointOfInterestSupported ?? false
+        ))
     }
 
     private func followRotation(of device: AVCaptureDevice) {
@@ -218,82 +292,12 @@ final class CameraController: @unchecked Sendable {
         }
     }
 
-    // MARK: - Capture
-
-    func capture(willCapture: @escaping @Sendable () -> Void,
-                 completion: @escaping @Sendable (Result<CapturedPhoto, Error>) -> Void) {
-        queue.async {
-            guard self.isConfigured, self.session.isRunning,
-                  let connection = self.output.connection(with: .video), connection.isActive else {
-                completion(.failure(CameraError.notReady))
-                return
-            }
-            guard self.output.availablePhotoCodecTypes.contains(.hevc) else {
-                completion(.failure(CameraError.heifUnavailable))
-                return
-            }
-            // Level the photo to how the phone is held, although the interface stays portrait.
-            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture,
-               connection.isVideoRotationAngleSupported(angle) {
-                connection.videoRotationAngle = angle
-            }
-            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
-            settings.maxPhotoDimensions = self.output.maxPhotoDimensions
-            settings.photoQualityPrioritization = .quality
-            let id = settings.uniqueID
-            let lens = self.lens
-            let zoom = self.zoom
-            let processor = PhotoCaptureProcessor(willCapture: willCapture) { [weak self] result in
-                completion(result.map { CapturedPhoto(data: $0, lens: lens, zoom: zoom) })
-                self?.queue.async { self?.captures[id] = nil }
-            }
-            self.captures[id] = processor
-            self.output.capturePhoto(with: settings, delegate: processor)
+    /// The preview's connection to a new camera may only exist once the change is committed.
+    private func applyPreviewAngle() {
+        guard let rotation, let connection = previewLayer?.connection else { return }
+        let angle = rotation.videoRotationAngleForHorizonLevelPreview
+        if connection.isVideoRotationAngleSupported(angle) {
+            connection.videoRotationAngle = angle
         }
-    }
-
-    // MARK: - Interruptions and errors
-
-    private func observeSession() {
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
-                               object: session, queue: nil) { [weak self] note in
-                self?.recover(from: note.userInfo?[AVCaptureSessionErrorKey] as? AVError)
-            },
-            center.addObserver(forName: AVCaptureSession.wasInterruptedNotification,
-                               object: session, queue: nil) { [weak self] note in
-                let raw = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
-                self?.interrupted(raw.flatMap { AVCaptureSession.InterruptionReason(rawValue: $0) })
-            },
-            center.addObserver(forName: AVCaptureSession.interruptionEndedNotification,
-                               object: session, queue: nil) { [weak self] _ in
-                self?.log.info("Camera interruption ended")
-                self?.onProblem?(nil)
-            }
-        ]
-    }
-
-    private func recover(from error: AVError?) {
-        log.error("Camera error: \(error?.localizedDescription ?? "unknown")")
-        queue.async {
-            if self.wantsRunning, !self.session.isRunning { self.session.startRunning() }
-        }
-    }
-
-    private func interrupted(_ reason: AVCaptureSession.InterruptionReason?) {
-        let text: String
-        switch reason {
-        case .videoDeviceNotAvailableInBackground?:
-            return
-        case .videoDeviceInUseByAnotherClient?:
-            text = "Another app is using the camera."
-        case .videoDeviceNotAvailableDueToSystemPressure?:
-            text = "The phone is too hot for the camera. Let it cool."
-        default:
-            text = "iOS has paused the camera."
-        }
-        log.error("Camera interrupted: \(text)")
-        onProblem?(text)
     }
 }

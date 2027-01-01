@@ -1,13 +1,19 @@
 import AVFoundation
 
+struct ProcessedPhoto {
+    var data: Data
+    var flashFired: Bool
+}
+
 /// Collects the result of one capture. AVFoundation calls these on its own queue.
 final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private let willCapture: () -> Void
-    private let completion: (Result<Data, Error>) -> Void
+    private let completion: (Result<ProcessedPhoto, Error>) -> Void
     private var photoData: Data?
     private var processingError: Error?
 
-    init(willCapture: @escaping () -> Void, completion: @escaping (Result<Data, Error>) -> Void) {
+    init(willCapture: @escaping () -> Void,
+         completion: @escaping (Result<ProcessedPhoto, Error>) -> Void) {
         self.willCapture = willCapture
         self.completion = completion
     }
@@ -33,7 +39,7 @@ final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
         if let failure = error ?? processingError {
             completion(.failure(failure))
         } else if let photoData {
-            completion(.success(photoData))
+            completion(.success(ProcessedPhoto(data: photoData, flashFired: resolvedSettings.isFlashEnabled)))
         } else {
             completion(.failure(CameraError.noPhotoData))
         }

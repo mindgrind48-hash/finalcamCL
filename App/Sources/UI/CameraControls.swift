@@ -1,49 +1,23 @@
 import FinalCamCore
 import SwiftUI
 
-struct TopBar: View {
-    let open: (CameraScreen.Panel) -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            item("info.circle", "Help", .help)
-            item("stethoscope", "Diagnostics", .diagnostics)
-            item("gearshape", "Settings", .settings)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-    }
-
-    private func item(_ icon: String, _ label: String, _ panel: CameraScreen.Panel) -> some View {
-        Button { open(panel) } label: {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-        }
-        .accessibilityLabel(label)
-    }
-}
-
 struct StatusStrip: View {
     @EnvironmentObject private var camera: CameraModel
 
     var body: some View {
         HStack(spacing: 6) {
-            if let size = camera.photoSize {
-                Text("\(Int(size.megapixels)) MP HEIF")
-            }
-            Spacer()
+            Text(camera.captureSummary)
+                .foregroundStyle(camera.resolutionNote == nil ? Color.secondary : Color.orange)
+            Spacer(minLength: 8)
             if camera.isCapturing {
                 ProgressView().controlSize(.mini)
             }
             Text(camera.message)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .padding(.horizontal, 16)
         .frame(height: 28)
     }
@@ -53,31 +27,51 @@ struct LensBar: View {
     @EnvironmentObject private var camera: CameraModel
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             ForEach(camera.plan.stops()) { stop in
                 lensButton(stop)
+            }
+            if camera.hasFrontCamera {
+                frontButton
             }
         }
         .frame(height: 52)
     }
 
     private func lensButton(_ stop: LensStop) -> some View {
-        let isActive = stop.isAvailable && camera.plan.activeStop(for: camera.zoom) == stop.id
+        let isActive = !camera.isFront && stop.isAvailable
+            && camera.plan.activeStop(for: camera.zoom) == stop.id
         return Button { camera.select(stop) } label: {
-            VStack(spacing: 0) {
+            circle(isActive: isActive) {
                 Text(isActive ? ZoomLabel.text(camera.zoom) : stop.label)
-                    .font(.footnote.weight(.semibold).monospacedDigit())
                 if stop.source == .digital {
                     Text("digital").font(.system(size: 8))
                 }
             }
-            .foregroundStyle(isActive ? Color.yellow : Color.white)
-            .frame(width: 46, height: 46)
-            .background(Circle().fill(Color.white.opacity(isActive ? 0.18 : 0.08)))
         }
         .disabled(!stop.isAvailable)
         .opacity(stop.isAvailable ? 1 : 0.3)
         .accessibilityLabel("\(stop.label) lens")
+    }
+
+    private var frontButton: some View {
+        Button { camera.showFront() } label: {
+            circle(isActive: camera.isFront) {
+                Text(camera.isFront && camera.zoom > 1.05 ? ZoomLabel.text(camera.zoom) : "Front")
+            }
+        }
+        .accessibilityLabel("Front camera")
+    }
+
+    private func circle<Content: View>(isActive: Bool,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .font(.footnote.weight(.semibold).monospacedDigit())
+        .foregroundStyle(isActive ? Color.yellow : Color.white)
+        .frame(width: 46, height: 46)
+        .background(Circle().fill(Color.white.opacity(isActive ? 0.18 : 0.08)))
     }
 }
 
@@ -93,8 +87,7 @@ struct ShutterBar: View {
             Spacer()
             shutter
             Spacer()
-            // The front camera flip arrives in phase 2.
-            Color.clear.frame(width: 52, height: 52)
+            flip
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 10)
@@ -111,6 +104,19 @@ struct ShutterBar: View {
         }
         .disabled(!isReady)
         .accessibilityLabel("Take photo")
+    }
+
+    private var flip: some View {
+        Button { camera.flip() } label: {
+            Image(systemName: "arrow.triangle.2.circlepath.camera")
+                .font(.title3)
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+        }
+        .disabled(!camera.hasFrontCamera)
+        .opacity(camera.hasFrontCamera ? 1 : 0.3)
+        .accessibilityLabel("Switch between front and back")
     }
 
     private var latest: some View {

@@ -2,12 +2,17 @@
 
 FinalCam, a camera app for iPhone 17 Pro Max, rebuilt from scratch one phase at a time.
 
-**Status:** phase 1 (preview, lenses and zoom, single HEIF photo, private gallery). Not yet confirmed on a phone.
+**Status:** neither phase is confirmed on a phone yet. Each phase has its own branch.
+
+| Branch | Version | Adds |
+| --- | --- | --- |
+| `phase-1` | 0.1.0 | Preview, lenses and zoom, single HEIF photo, private gallery |
+| `phase-2` | 0.2.0 | Aspect ratios, 12 and 48 MP, flash, torch, tap to focus, front camera |
 
 ## Install
 
-1. Open the **Actions** tab and pick the newest **Build IPA** run that passed.
-2. Under **Artifacts**, download `FinalCam-0.1.0-<run>.ipa`. You need to be signed in to GitHub.
+1. Open the **Actions** tab and pick the newest **Build IPA** run that passed for the branch you want.
+2. Under **Artifacts**, download `FinalCam-<version>-<run>.ipa`. You need to be signed in to GitHub.
 3. Sideload it with SideStore, AltStore or Sideloadly.
 
 Needs iOS 26 or later. Bundle ID: `com.mindgrind.igcam`.

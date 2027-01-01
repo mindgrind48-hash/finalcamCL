@@ -62,7 +62,14 @@ enum CapabilityReport {
             lines.append("Shutter: \(fastest) to \(slowest)")
             lines.append("Max zoom: \(format.videoMaxZoomFactor)")
             lines.append("Native crop zooms: \(format.secondaryNativeResolutionZoomFactors)")
+            let shapes = format.supportedDynamicAspectRatios.map(\.rawValue)
+            if !shapes.isEmpty {
+                lines.append("Shapes from one sensor: \(shapes.joined(separator: ", "))")
+            }
         }
+        lines.append("Flash: \(yesNo(device.hasFlash)), torch: \(yesNo(device.hasTorch))")
+        let focus = yesNo(device.isFocusPointOfInterestSupported)
+        lines.append("Tap focus: \(focus), tap exposure: \(yesNo(device.isExposurePointOfInterestSupported))")
         let hasDepth = device.formats.contains { !$0.supportedDepthDataFormats.isEmpty }
         lines.append("Depth formats: \(hasDepth ? "yes" : "no")")
         if !device.constituentDevices.isEmpty {
@@ -72,6 +79,10 @@ enum CapabilityReport {
             lines.append("Zoom shown to users is multiplied by \(device.displayVideoZoomFactorMultiplier)")
         }
         return CapabilitySection(title: device.localizedName, lines: lines)
+    }
+
+    private static func yesNo(_ value: Bool) -> String {
+        value ? "yes" : "no"
     }
 
     private static func shutter(_ time: CMTime) -> String {

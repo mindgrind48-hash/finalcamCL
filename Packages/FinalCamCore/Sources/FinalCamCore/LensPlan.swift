@@ -1,14 +1,14 @@
 import Foundation
 
-/// The rear sensors FinalCam can drive.
+/// The cameras FinalCam can drive.
 public enum LensKind: String, Codable, CaseIterable, Sendable {
-    case ultraWide, wide, telephoto
+    case ultraWide, wide, telephoto, front
 
     /// Used only when iOS does not report how the sensors relate to each other.
     public var nominalZoom: Double {
         switch self {
         case .ultraWide: return 0.5
-        case .wide: return 1
+        case .wide, .front: return 1
         case .telephoto: return 4
         }
     }
@@ -48,7 +48,7 @@ public struct ZoomTarget: Equatable, Sendable {
 /// One of the buttons under the viewfinder.
 public struct LensStop: Equatable, Identifiable, Sendable {
     public enum ID: String, Codable, CaseIterable, Sendable {
-        case ultraWide, main, tele, teleCrop
+        case ultraWide, main, tele, teleCrop, front
     }
 
     public enum Source: Equatable, Sendable {
@@ -91,11 +91,19 @@ public struct LensPlan: Equatable, Sendable {
     public static let pinchUpMargin = 1.05
     /// The 8× button is this crop of the telephoto.
     public static let teleCropFactor = 2.0
+    /// The front camera zooms only by enlarging, so it stops earlier than the rear ones.
+    public static let maxFrontZoom = 4.0
 
     public let lenses: [PhysicalLens]
 
     public init(lenses: [PhysicalLens]) {
         self.lenses = lenses.sorted { $0.baseZoom < $1.baseZoom }
+    }
+
+    /// The front camera is a plan of its own; the four rear buttons never include it.
+    public static func front(maxDeviceZoom: Double) -> LensPlan {
+        LensPlan(lenses: [PhysicalLens(kind: .front, baseZoom: 1,
+                                       maxDeviceZoom: min(maxDeviceZoom, maxFrontZoom))])
     }
 
     public var minZoom: Double { lenses.first?.baseZoom ?? 1 }

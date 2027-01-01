@@ -2,7 +2,8 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// The live viewfinder. Aspect fit, so what you see is what is saved.
+/// The live viewfinder. It fills its frame, and the frame has the shape of the saved
+/// picture, so what is cropped away here is what is cropped away from the photo.
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let onReady: (AVCaptureVideoPreviewLayer) -> Void
@@ -11,7 +12,8 @@ struct CameraPreview: UIViewRepresentable {
         let view = PreviewView()
         view.isUserInteractionEnabled = false  // Touches belong to the SwiftUI gestures.
         view.previewLayer.session = session
-        view.previewLayer.videoGravity = .resizeAspect
+        view.previewLayer.videoGravity = .resizeAspectFill
+        view.clipsToBounds = true
         onReady(view.previewLayer)
         return view
     }

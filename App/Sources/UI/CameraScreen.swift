@@ -14,14 +14,18 @@ struct CameraScreen: View {
     @Environment(\.scenePhase) var scenePhase
     @State var panel: Panel?
     @State var showGallery = false
+    @State var showFX = false
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar { panel = $0 }
+            TopBar(fxOpen: $showFX) { panel = $0 }
             Spacer(minLength: 0)
             Viewfinder()
             StatusStrip()
             Spacer(minLength: 0)
+            if showFX {
+                FXDrawer()
+            }
             LensBar()
             ShutterBar { showGallery = true }
         }

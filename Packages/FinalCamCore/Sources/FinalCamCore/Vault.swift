@@ -10,9 +10,13 @@ public struct CaptureRecord: Codable, Equatable, Identifiable, Sendable {
     public var lens: LensKind
     public var zoom: Double
     public var appBuild: String
+    /// The shape chosen when shooting. The original keeps the whole frame; this says which
+    /// centred part to show. Nil means all of it, as in every shot made before phase 2.
+    public var aspect: AspectRatio?
 
     public init(id: String, capturedAt: Date, fileName: String, size: PixelSize,
-                byteCount: Int, lens: LensKind, zoom: Double, appBuild: String) {
+                byteCount: Int, lens: LensKind, zoom: Double, appBuild: String,
+                aspect: AspectRatio? = nil) {
         self.id = id
         self.capturedAt = capturedAt
         self.fileName = fileName
@@ -21,7 +25,11 @@ public struct CaptureRecord: Codable, Equatable, Identifiable, Sendable {
         self.lens = lens
         self.zoom = zoom
         self.appBuild = appBuild
+        self.aspect = aspect
     }
+
+    /// The part of the stored photo that is shown.
+    public var crop: CropRect { (aspect ?? .auto).crop(in: size) }
 
     /// A folder name that sorts by time and that two shots cannot share.
     public static func makeID(date: Date, suffix: String = String(UUID().uuidString.prefix(6))) -> String {
